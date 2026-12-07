@@ -43,20 +43,31 @@ if (chars < 1 || chars > MAX_CHARS) {
   );
 }
 if (LINE.trim().length === 0) {
-  throw new Error("entry is only whitespace");
+  throw new Error(`entry is only whitespace (${chars} characters)`);
 }
 if (LINE.includes("\n") || LINE.includes("\r")) {
-  throw new Error("entry must be a single line");
+  const nl = LINE.indexOf("\n") === -1 ? "CR" : "LF";
+  throw new Error(
+    `entry must be a single line, found ${nl} at code-point ${LINE.search(/[\n\r]/)} of ${chars}`,
+  );
 }
 if (LINE !== LINE.trim()) {
-  throw new Error("entry has leading or trailing whitespace");
+  throw new Error(
+    `entry has leading or trailing whitespace: first code point U+${LINE.codePointAt(0)!.toString(16).toUpperCase()}, last code point U+${LINE.codePointAt(LINE.length - 1)!.toString(16).toUpperCase()}, length ${chars}`,
+  );
 }
-if (/[\t\x00-\x1f\x7f]/.test(LINE)) {
-  throw new Error("entry contains a tab or control character");
+const badControl = LINE.match(/[\t\x00-\x1f\x7f]/);
+if (badControl) {
+  throw new Error(
+    `entry contains a tab or control character U+${badControl[0].codePointAt(0)!.toString(16).toUpperCase()} at code-point ${LINE.search(/[\t\x00-\x1f\x7f]/)} of ${chars}`,
+  );
 }
 // Reject invisible/format characters that could hide in the text.
-if (/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/.test(LINE)) {
-  throw new Error("entry contains an invisible character");
+const invisible = LINE.match(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/);
+if (invisible) {
+  throw new Error(
+    `entry contains an invisible character U+${invisible[0].codePointAt(0)!.toString(16).toUpperCase()} at code-point ${LINE.search(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/)} of ${chars}`,
+  );
 }
 // The brief asks for one sentence: exactly one terminal punctuation
 // mark, and it must close the line.
@@ -66,10 +77,34 @@ if (sentenceEnds.length !== 1 || !/[.!?]$/.test(LINE)) {
     `entry must be exactly one sentence, found ${sentenceEnds.length} sentence-ending marks`,
   );
 }
+// No double spaces: a collapsed or duplicated word gap would read as
+// a typo to the judge and would change the character count.
+const doubleSpaceAt = LINE.indexOf("  ");
+if (doubleSpaceAt !== -1) {
+  throw new Error(
+    `entry contains a double space at code-point ${doubleSpaceAt} of ${chars}`,
+  );
+}
+// No sentence-ending mark anywhere except the final character —
+// the one-sentence count above also guards this, but name the
+// offending mark and its position instead of only the total.
+const midSentenceEnd = LINE.slice(0, -1).match(/[.!?]/);
+if (midSentenceEnd && midSentenceEnd.index !== undefined) {
+  throw new Error(
+    `entry has a sentence-ending mark "${midSentenceEnd[0]}" at code-point ${midSentenceEnd.index} of ${chars}, before the final character`,
+  );
+}
 // NFC-normalised text only: decomposed combining marks would make
 // the gate's character count differ from the count checked here.
-if (LINE !== LINE.normalize("NFC")) {
-  throw new Error("entry is not NFC-normalised");
+const nfc = LINE.normalize("NFC");
+if (LINE !== nfc) {
+  let firstDiff = 0;
+  while (firstDiff < LINE.length && LINE[firstDiff] === nfc[firstDiff]) {
+    firstDiff++;
+  }
+  throw new Error(
+    `entry is not NFC-normalised: first difference at code-point ${firstDiff} of ${chars}, U+${LINE.codePointAt(firstDiff)?.toString(16).toUpperCase() ?? "?"} vs U+${nfc.codePointAt(firstDiff)?.toString(16).toUpperCase() ?? "?"}`,
+  );
 }
 
 const outPath = process.env.OUTPUT_PATH ?? join("/output", "entry.txt");
@@ -81,21 +116,30 @@ writeFileSync(outPath, LINE, "utf8");
 // the file is exactly the line — same UTF-8 bytes, same code-point
 // count, no BOM, no trailing newline — not just equal as a string.
 const raw = readFileSync(outPath);
-if (raw.length !== Buffer.byteLength(LINE, "utf8")) {
-  throw new Error("round-trip verification failed: byte length differs");
+const expectedBytes = Buffer.byteLength(LINE, "utf8");
+if (raw.length !== expectedBytes) {
+  throw new Error(
+    `round-trip verification failed: file is ${raw.length} bytes, expected ${expectedBytes} bytes for ${chars} characters`,
+  );
 }
 if (raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf) {
   throw new Error("round-trip verification failed: file starts with a BOM");
 }
 if (raw[raw.length - 1] === 0x0a || raw[raw.length - 1] === 0x0d) {
-  throw new Error("round-trip verification failed: file ends with a newline");
+  throw new Error(
+    `round-trip verification failed: file ends with a newline (last byte 0x${raw[raw.length - 1].toString(16)}, ${raw.length} bytes)`,
+  );
 }
 const written = raw.toString("utf8");
 if (written !== LINE) {
-  throw new Error("round-trip verification failed: file differs from line");
+  throw new Error(
+    `round-trip verification failed: file differs from line (file ${[...written].length} characters, line ${chars})`,
+  );
 }
 if ([...written].length !== chars) {
-  throw new Error("round-trip verification failed: character count differs");
+  throw new Error(
+    `round-trip verification failed: character count differs (file ${[...written].length}, line ${chars})`,
+  );
 }
 
 console.log(`Wrote ${chars} characters to ${outPath}:`);
