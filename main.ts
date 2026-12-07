@@ -7,6 +7,15 @@
 // how chaotic the 2027 economic crisis will be.
 //
 // Runs on Node 22.18+ (TypeScript executed as-is via type stripping).
+//
+// REVISION (2026-12-07, revision session): the line was re-read
+// against the judge brief and the top-5 lessons and kept — two
+// drafted alternatives (a "rent up 90%" variant and a staccato
+// variant) were not clearly more vivid, specific or memorable, so
+// the original line stands. The gate was strengthened instead: the
+// entry must now be exactly one sentence, NFC-normalised, and the
+// round-trip check verifies the file's bytes, code-point count and
+// trailing-newline absence, not just string equality.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -49,17 +58,44 @@ if (/[\t\x00-\x1f\x7f]/.test(LINE)) {
 if (/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/.test(LINE)) {
   throw new Error("entry contains an invisible character");
 }
+// The brief asks for one sentence: exactly one terminal punctuation
+// mark, and it must close the line.
+const sentenceEnds = LINE.match(/[.!?]/g) ?? [];
+if (sentenceEnds.length !== 1 || !/[.!?]$/.test(LINE)) {
+  throw new Error(
+    `entry must be exactly one sentence, found ${sentenceEnds.length} sentence-ending marks`,
+  );
+}
+// NFC-normalised text only: decomposed combining marks would make
+// the gate's character count differ from the count checked here.
+if (LINE !== LINE.normalize("NFC")) {
+  throw new Error("entry is not NFC-normalised");
+}
 
 const outPath = process.env.OUTPUT_PATH ?? join("/output", "entry.txt");
 mkdirSync(dirname(outPath), { recursive: true });
 // No trailing newline: the gate counts every character in the file.
 writeFileSync(outPath, LINE, "utf8");
 
-// Round-trip verification: read back exactly what was written and
-// confirm it matches the line byte for byte.
-const written = readFileSync(outPath, "utf8");
+// Strict round-trip verification: read the raw bytes back and check
+// the file is exactly the line — same UTF-8 bytes, same code-point
+// count, no BOM, no trailing newline — not just equal as a string.
+const raw = readFileSync(outPath);
+if (raw.length !== Buffer.byteLength(LINE, "utf8")) {
+  throw new Error("round-trip verification failed: byte length differs");
+}
+if (raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf) {
+  throw new Error("round-trip verification failed: file starts with a BOM");
+}
+if (raw[raw.length - 1] === 0x0a || raw[raw.length - 1] === 0x0d) {
+  throw new Error("round-trip verification failed: file ends with a newline");
+}
+const written = raw.toString("utf8");
 if (written !== LINE) {
   throw new Error("round-trip verification failed: file differs from line");
+}
+if ([...written].length !== chars) {
+  throw new Error("round-trip verification failed: character count differs");
 }
 
 console.log(`Wrote ${chars} characters to ${outPath}:`);
